@@ -42,7 +42,7 @@
 
 FROM nvcr.io/nvidia/cuda:12.8.1-cudnn-runtime-ubi9
 
-# Tooling: Python 3.12 (UBI9 ships it as a direct package since 9.4)
+# Tooling: Python 3.14 (a direct package in the UBI9 AppStream repo)
 # plus xz (needed to extract the static ffmpeg .tar.xz). The CUDA UBI9
 # base already ships curl-minimal (provides /usr/bin/curl) and tar, so
 # we don't request them here — doing so would trigger a curl /
@@ -52,16 +52,16 @@ FROM nvcr.io/nvidia/cuda:12.8.1-cudnn-runtime-ubi9
 # for licensing reasons. We pull a static GPL build from John Van
 # Sickle's canonical mirror; single binary, no system deps.
 RUN dnf install -y --setopt=install_weak_deps=False \
-        python3.12 \
-        python3.12-devel \
+        python3.14 \
+        python3.14-devel \
         xz && \
     dnf clean all && \
     rm -rf /var/cache/dnf
 
-# Make `python` and `python3` resolve to 3.12 so uv/pip helpers work
+# Make `python` and `python3` resolve to 3.14 so uv/pip helpers work
 # without explicit version selection.
-RUN ln -sf /usr/bin/python3.12 /usr/local/bin/python3 && \
-    ln -sf /usr/bin/python3.12 /usr/local/bin/python
+RUN ln -sf /usr/bin/python3.14 /usr/local/bin/python3 && \
+    ln -sf /usr/bin/python3.14 /usr/local/bin/python
 
 # Static ffmpeg build (johnvansickle.com is the canonical mirror linked
 # from the official ffmpeg site).
@@ -86,7 +86,10 @@ WORKDIR /opt/transcript-video
 COPY pyproject.toml README.md LICENSE ./
 COPY src/ ./src/
 
-RUN uv venv --python 3.12 /opt/transcript-video/.venv && \
+# On Python 3.14 the install needs the whisperX torch override in
+# pyproject.toml's [tool.uv] table, which uv reads from the current
+# directory: keep this RUN in WORKDIR /opt/transcript-video.
+RUN uv venv --python 3.14 /opt/transcript-video/.venv && \
     . /opt/transcript-video/.venv/bin/activate && \
     uv pip install -e ".[cuda]"
 

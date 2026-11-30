@@ -18,12 +18,17 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Multimedia :: Sound/Audio :: Speech",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
 dependencies = [
-    "whisperx>=3.1",
+    # The floor keeps a resolver from falling back to an old whisperX on a
+    # Python that 3.8.x declares unsupported (3.14: whisperx 3.7.2 with
+    # pyannote-audio 3.x under uv, 3.2.0 under pip).
+    "whisperx>=3.8.6",
     # Parakeet ASR engine (CPU, ONNX Runtime): what --model auto runs without a float16 GPU.
     "onnx-asr[cpu,hub]>=0.12,<0.13",
     "pyyaml>=6",
@@ -49,6 +54,40 @@ transcript-voices = "transcript_video.cli_voices:main"
 [project.urls]
 Homepage = "https://github.com/amedeos/transcript-video"
 Reference = "https://github.com/amedeos/transcript-italian-video"
+
+[tool.uv]
+# Scoped dependency overrides need uv 0.11.25 or later (checked by every
+# uv command run in the repository, on any Python).
+required-version = ">=0.11.25"
+# Python 3.14: whisperX 3.8.6 declares Requires-Python <3.14 and pins
+# torch~=2.8.0, which has no cp314 wheels (upstream fix pending:
+# https://github.com/m-bain/whisperX/pull/1411). uv ignores the
+# Requires-Python cap, so on 3.14 only whisperX's own torch pins are moved
+# to the 2.9 line, the first with cp314 wheels and still CUDA 12.8 like
+# 2.8. The `< '3.14'` lines repeat 3.8.6's pins verbatim, so 3.10-3.13
+# resolve exactly as without the override. The override is scoped to
+# whisperX 3.8.6 only: a newer whisperX keeps its own pins, and other
+# packages keep their torch requirements (a global override put
+# pytorch-metric-learning 3.x, which needs torch>=2.14, next to torch 2.9).
+# The constraint holds 3.14 on 3.8.6, the release the override is written
+# for; without it the universal lock (uv lock / sync / run) would put a
+# newer capped whisperX, with torch 2.8, on 3.14 too.
+# pip has no overrides: on 3.14 install with uv from the repository root.
+# Remove the constraint and the override once a whisperX release supports
+# Python 3.14.
+constraint-dependencies = ["whisperx==3.8.6; python_version >= '3.14'"]
+override-dependencies = [
+    { package = { name = "whisperx", version = "3.8.6" }, dependencies = [
+        "torch~=2.8.0; python_version < '3.14'",
+        "torch~=2.9.0; python_version >= '3.14'",
+        "torchaudio~=2.8.0; python_version < '3.14'",
+        "torchaudio~=2.9.0; python_version >= '3.14'",
+        "torchvision~=0.23.0; python_version < '3.14'",
+        "torchvision~=0.24.0; python_version >= '3.14'",
+        "torchcodec>=0.6.0,<0.8.0; ((sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'darwin' or sys_platform == 'win32') and python_version < '3.14'",
+        "torchcodec>=0.9.0,<0.10.0; ((sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'darwin' or sys_platform == 'win32') and python_version >= '3.14'",
+    ] },
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/transcript_video"]
