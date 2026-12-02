@@ -47,8 +47,8 @@ uv venv && uv pip install -e .             # CPU
 uv pip install -e ".[cuda]"                # + NVIDIA CUDA wheels
 uv pip install -e ".[dev]"                 # + ruff, pytest
 
-# pip fallback
-python -m venv .venv && source .venv/bin/activate
+# pip fallback: Python 3.10-3.13 only (pip can't apply the 3.14 torch override)
+python3 -m venv .venv && source .venv/bin/activate   # python3 must be 3.10-3.13
 pip install -r requirements.txt && pip install -e .
 ```
 
@@ -210,6 +210,31 @@ whisperX's API has churned across 3.x. We adapt at runtime instead of pinning a 
 - **Default diarization model**: whisperX currently defaults to `pyannote/speaker-diarization-community-1` (gated). The older `pyannote/speaker-diarization-3.1` works too via `--diarize-model`. Both require accepting their terms on huggingface.co.
 - **Gated-repo errors**: `diarize_and_assign()` catches `GatedRepoError` / 403 / Forbidden during pipeline construction and prints an actionable hint with the URL to visit. Keep that branch when refactoring — silently re-raising the HF stack trace is what the previous version did, and it's user-hostile.
 - **Shared embedding network** (`diarize._share_embedding_backbone`): pyannote's `get_embeddings` runs the whole WeSpeaker ResNet once per (window, local speaker). That is the same audio 3 times per window, with only the final pooling reading the speaker mask, and it is nearly all the diarization time on CPU. We swap the class of the pipeline's embedding wrapper (`DiarizationPipeline.model._embedding`) for a subclass that runs `forward_frames` once per distinct window in the batch and `forward_embedding` once per row. `embedding_batch_size` is **not** changed, so pooling and the linear layers see the same row batches as stock. A larger row batch changes float rounding (~4e-8, measured); same batches gave 0.0 in tests. The speed was measured on a laptop with an earlier variant (32 windows per call): community-1 went from 237 s to 65 s, DER 0.0% against stock. The final variant runs the same number of network passes in smaller batches. These are pyannote internals, so (1) the pieces are feature-detected; (2) a self-check compares shared and stock on a small random batch before use; (3) any error in the swap, the check or a shared call restores the stock class (WARNING log); and (4) the call site in `diarize_and_assign` is guarded too. The speed-up must never stop diarization. Don't remove these guards. `speaker-diarization-3.1` uses the same WeSpeaker ResNet under pyannote 4, so it is shared too. The proper long-term home is upstream pyannote: the split methods exist there, and the pipeline doesn't call them.
+
+## Python 3.14: the whisperX torch override
+
+`.python-version` is 3.14. `requires-python` stays `>=3.10`, and CI runs the torch-free suite on 3.10–3.14.
+
+- **The problem.** whisperX 3.8.x declares `Requires-Python <3.14` and pins `torch~=2.8.0`, `torchaudio~=2.8.0`, `torchvision~=0.23.0` and `torchcodec<0.8`. torch 2.8 has no cp314 wheels. The upstream fix, m-bain/whisperX#1411, is still pending. uv ignores the Requires-Python cap; pip doesn't.
+- **The override.** `[tool.uv] override-dependencies` in `pyproject.toml` holds a **scoped** override, `package = { name = "whisperx", version = "3.8.6" }`.
+  - On Python ≥ 3.14 only, it moves those four pins to torch / torchaudio 2.9.x, torchvision 0.24.x and torchcodec 0.9.x.
+  - The `< '3.14'` lines repeat 3.8.6's pins verbatim, so 3.10–3.13 resolve exactly as without it.
+- **Scoped to whisperX 3.8.6, on purpose.**
+  - A newer whisperX keeps its own pins on 3.10–3.13. Scoping the override to every 3.8.x would quietly force 3.8.6's pins onto a later release that changed them.
+  - On 3.14, `constraint-dependencies = ["whisperx==3.8.6; python_version >= '3.14'"]` holds whisperX on the release the override is written for.
+  - `uv pip` would fall back to it on its own. The universal lock doesn't: it picks one whisperX for every Python. A 3.8.5-scoped simulation showed it: without the constraint, `uv lock` put 3.8.6 + torch 2.8.0 on 3.14 (`uv sync` then fails); with it, 3.14 got 3.8.5 + torch 2.9.1 and 3.13 got 3.8.6 + torch 2.8.0.
+  - When the floor moves to a new whisperX, move the override's `version` and the constraint together, and copy that release's pins into the `< '3.14'` lines.
+- **Never make it global.** A global `torch` override replaces every package's torch requirement. Tried once, it put pytorch-metric-learning 3.x (which needs torch ≥ 2.14) next to torch 2.9.
+- **Why 2.9.x.** It is the first line with cp314 wheels and the closest to the 2.8 whisperX was tested with. It is still CUDA 12.8, which matches the Containerfile base.
+  - torchaudio 2.9.1's inference modules are byte-identical to 2.8.0: the wav2vec2 pipelines and model, and `compliance/kaldi.py`, which WeSpeaker uses.
+  - Measured on CPU (3.12 / torch 2.8 vs 3.14 / torch 2.9.1, same other versions): the whisperX tiny + alignment JSON and the WeSpeaker embeddings came out bit-identical. That check didn't cover the GPU path.
+  - Don't move to a newer torch without the same kind of check.
+- **`whisperx>=3.8.6`, no cap.** The floor matters on 3.14. Without it, uv resolves whisperx 3.7.2 with pyannote-audio 3.x, and pip resolves 3.2.0, the last release without the cap. Raising it from `>=3.1` also moves 3.10–3.13 installs to 3.8.6.
+- **Where uv reads it.** uv takes `[tool.uv]` from the current directory, so `uv pip install` must run from the repository root. The Containerfile's install RUN is in `WORKDIR /opt/transcript-video`.
+  - `required-version = ">=0.11.25"`, the first uv with scoped overrides. Every uv command in the repository checks it, on any Python. uv 0.11.24 stops with a clear "Required uv version" error; much older uv (0.9.0, tested in review) fails earlier, with a TOML parse error on `override-dependencies`.
+  - pip is for 3.10–3.13 only.
+- **`.python-version` and `uv run`.** `uv run` and `uv sync` rebuild a `.venv` made with another Python, deleting it, so a 3.10–3.13 venv must be activated or run with `uv run --no-sync`. README says so.
+- **Removal.** Drop the override and the constraint once a whisperX release supports Python 3.14.
 
 ## License
 

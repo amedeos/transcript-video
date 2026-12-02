@@ -1,7 +1,7 @@
 # transcript-video
 
 [![CI](https://github.com/amedeos/transcript-video/actions/workflows/ci.yml/badge.svg)](https://github.com/amedeos/transcript-video/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue.svg)](https://www.python.org/downloads/)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Status: Alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#)
@@ -25,7 +25,7 @@ This project is the English-language successor of [transcript-italian-video](htt
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.10–3.14. 3.14 is the default (`.python-version`); on 3.14, install with uv from the repository root (see [Installation](#installation)). On macOS 13, use 3.13 or older (`uv venv --python 3.13`, then activate the venv rather than using `uv run`): ONNX Runtime has no Python 3.14 wheels for it. Python 3.15 isn't supported yet (no torch 2.9 or ONNX Runtime wheels for it)
 - ffmpeg available on `$PATH`
 - For GPU runs: NVIDIA driver + CUDA (≥10 GB VRAM recommended; 16 GB+ for `large-v3`). Minimum for the ASR: a GPU with float16 support (compute capability 7.0+: GTX 16xx, RTX 20xx and newer). On an older GPU (e.g. GTX 10xx), the default `--model auto` runs Parakeet on CPU, while diarization still uses the GPU. `--model large-v3 --device cuda` uses the old GPU for whisperX anyway, in float32.
 - CPU-only machines work too: Parakeet by default (fast), or whisperX `large-v3` on request (no accuracy loss, much slower). See [Running on CPU only](#running-on-cpu-only)
@@ -36,20 +36,48 @@ This project is the English-language successor of [transcript-italian-video](htt
 
 ### uv (primary)
 
+The repository requires uv 0.11.25 or later (`required-version` in `pyproject.toml`). Older versions stop with a "Required uv version" error, or, if much older, with a TOML parse error on `override-dependencies`; run `uv self update`.
+
 ```bash
-uv venv
+uv venv                        # Python 3.14, from .python-version (uv downloads it if missing)
 uv pip install -e .            # CPU
 uv pip install -e ".[cuda]"    # CPU + CUDA extras
 ```
 
+**Python 3.14 and whisperX.** whisperX 3.8.6 still declares Python < 3.14 and pins torch 2.8, which has no Python 3.14 wheels. On 3.14, the `[tool.uv]` table in `pyproject.toml` moves only whisperX's torch pins to the 2.9 line (torch, torchaudio, torchvision, torchcodec); on 3.10–3.13 it changes nothing. On 3.14, whisperX is held at 3.8.6, the release the override is written for. uv reads that table from the current directory, so run `uv pip install` from the repository root: on 3.14, installs that don't (pip, pipx, `uv tool install`, `uv pip install <path>` from another directory) fail. It goes away once a whisperX release supports Python 3.14. whisperX itself needs 3.8.6 or later on every Python.
+
 ### pip (fallback)
 
+pip works on Python 3.10–3.13 only: it can't apply the torch override, so on 3.14 it stops with "No matching distribution found for whisperx". Don't use `uv run` with such a venv (see [Running the binaries](#running-the-binaries)): activate it.
+
 ```bash
-python -m venv .venv
+python3 -m venv .venv          # python3 must be 3.10-3.13 (e.g. python3.12), not 3.14
 source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .
 ```
+
+### Upgrading an existing venv to Python 3.14
+
+To keep the library versions you already run, and change only Python, the torch stack and whisperX, reuse them as constraints. Build the 3.14 venv next to the current one first, and replace `.venv` only once it works (a venv can't be moved: its paths are absolute). The trial venv and the constraints file go in one scratch folder outside your home and the repository, removed at the end. Pick a folder on disk, not on a tmpfs: the CUDA wheels take several GB. This works from a 3.11–3.13 venv. A 3.10 venv pins NumPy and ONNX Runtime releases that have no Python 3.14 wheels, so install without `-c` there. From the repository root:
+
+```bash
+T=/var/tmp/tv-py314    # scratch folder; mkdir stops if it already exists
+mkdir "$T"
+uv pip freeze | grep -vE '^((torch|torchaudio|torchvision|torchcodec|triton|whisperx)==|nvidia-|-e )' > "$T/constraints.txt"
+
+# Try it side by side (drop [cuda] on CPU-only machines)
+uv venv --python 3.14 "$T/venv"
+uv pip install --python "$T/venv/bin/python" -e ".[cuda]" -c "$T/constraints.txt"
+"$T/venv/bin/transcript-from-video" --check   # pre-flight only
+
+# Then replace .venv and remove the scratch folder
+uv venv --clear
+uv pip install -e ".[cuda]" -c "$T/constraints.txt"
+rm -rf "$T"
+```
+
+uv still uses its own cache (`~/.cache/uv`) and, when the system has no Python 3.14, downloads one into `~/.local/share/uv/python`. The final `.venv` needs both. If you stay on the old venv instead, `uv python uninstall 3.14` removes that Python and `uv cache clean` empties the whole cache.
 
 ### Running the binaries
 
@@ -60,9 +88,11 @@ pip install -e .
 source .venv/bin/activate
 transcript-from-video video.mp4
 
-# Or use `uv run` for one-off invocations (no activation):
+# Or use `uv run` for one-off invocations (no activation; only with a 3.14 .venv, see below):
 uv run transcript-from-video video.mp4
 ```
+
+`uv run` first syncs `.venv` with `uv.lock` and with the Python in `.python-version` (3.14). It deletes and rebuilds a `.venv` made with another Python, such as a pip venv on 3.10–3.13, or a 3.12 venv you haven't upgraded yet. With such a venv, activate it, or pass `uv run --no-sync`.
 
 ## HuggingFace token (for diarization)
 
@@ -517,7 +547,7 @@ No NVIDIA GPU is required. With the default `--device auto` the pipeline uses th
 
 ## Container (Podman / Docker)
 
-A [`Containerfile`](Containerfile) ships with the repo. It builds an image with whisperX + pyannote ready to run, on top of `nvcr.io/nvidia/cuda:12.8.1-cudnn-runtime-ubi9` — Red Hat-aligned (UBI9 + NVIDIA's own registry), CUDA tag pinned to match the `+cu128` PyTorch wheel pip installs from PyPI. ffmpeg is fetched as a static GPL build (UBI/RHEL omits ffmpeg for licensing reasons).
+A [`Containerfile`](Containerfile) ships with the repo. It builds an image with whisperX + pyannote ready to run, on top of `nvcr.io/nvidia/cuda:12.8.1-cudnn-runtime-ubi9` — Red Hat-aligned (UBI9 + NVIDIA's own registry), CUDA tag pinned to match the `+cu128` PyTorch wheel pip installs from PyPI. It runs Python 3.14 from the UBI9 AppStream repo. ffmpeg is fetched as a static GPL build (UBI/RHEL omits ffmpeg for licensing reasons).
 
 Build:
 

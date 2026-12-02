@@ -46,8 +46,8 @@ def _resolve_diarization_api():
     """Resolve ``DiarizationPipeline`` and ``assign_word_speakers`` across whisperX versions.
 
     whisperX moved the diarization pipeline between top-level and ``whisperx.diarize``
-    over its 3.x history; we accept both layouts so the package works against the
-    pinned ``>=3.1`` range without a hard version lock. Note: the bare
+    over its 3.x history; we accept both layouts so the code doesn't depend on one
+    whisperX version (the dependency floor is ``>=3.8.6``, with no cap). Note: the bare
     ``whisperx.diarize.Pipeline`` symbol (re-exported pyannote class) is not a
     valid fallback — its ``__init__`` signature is incompatible.
     """
