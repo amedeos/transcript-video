@@ -59,22 +59,25 @@ pip install -e .
 
 ### Upgrading an existing venv to Python 3.14
 
-To keep the library versions you already run, and change only Python, the torch stack and whisperX, reuse them as constraints. Build the 3.14 venv next to the current one first, outside the repository, and replace `.venv` only once it works (a venv can't be moved: its paths are absolute). This works from a 3.11–3.13 venv. A 3.10 venv pins NumPy and ONNX Runtime releases that have no Python 3.14 wheels, so install without `-c` there. From the repository root:
+To keep the library versions you already run, and change only Python, the torch stack and whisperX, reuse them as constraints. Build the 3.14 venv next to the current one first, and replace `.venv` only once it works (a venv can't be moved: its paths are absolute). The trial venv and the constraints file go in one scratch folder outside your home and the repository, removed at the end. Pick a folder on disk, not on a tmpfs: the CUDA wheels take several GB. This works from a 3.11–3.13 venv. A 3.10 venv pins NumPy and ONNX Runtime releases that have no Python 3.14 wheels, so install without `-c` there. From the repository root:
 
 ```bash
-uv pip freeze > ~/venv-freeze.txt
-grep -vE '^((torch|torchaudio|torchvision|torchcodec|triton|whisperx)==|nvidia-|-e )' ~/venv-freeze.txt > ~/venv-constraints.txt
+T=/var/tmp/tv-py314    # scratch folder; mkdir stops if it already exists
+mkdir "$T"
+uv pip freeze | grep -vE '^((torch|torchaudio|torchvision|torchcodec|triton|whisperx)==|nvidia-|-e )' > "$T/constraints.txt"
 
 # Try it side by side (drop [cuda] on CPU-only machines)
-uv venv --python 3.14 ~/tv-py314
-uv pip install --python ~/tv-py314/bin/python -e ".[cuda]" -c ~/venv-constraints.txt
-~/tv-py314/bin/transcript-from-video --check   # pre-flight only
+uv venv --python 3.14 "$T/venv"
+uv pip install --python "$T/venv/bin/python" -e ".[cuda]" -c "$T/constraints.txt"
+"$T/venv/bin/transcript-from-video" --check   # pre-flight only
 
-# Then replace .venv
+# Then replace .venv and remove the scratch folder
 uv venv --clear
-uv pip install -e ".[cuda]" -c ~/venv-constraints.txt
-rm -rf ~/tv-py314
+uv pip install -e ".[cuda]" -c "$T/constraints.txt"
+rm -rf "$T"
 ```
+
+uv still uses its own cache (`~/.cache/uv`) and, when the system has no Python 3.14, downloads one into `~/.local/share/uv/python`. The final `.venv` needs both. If you stay on the old venv instead, `uv python uninstall 3.14` removes that Python and `uv cache clean` empties the whole cache.
 
 ### Running the binaries
 
